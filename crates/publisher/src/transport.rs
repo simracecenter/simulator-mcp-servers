@@ -970,6 +970,9 @@ mod tests {
         cert_der: rustls::pki_types::CertificateDer<'static>,
         key_der: rustls::pki_types::PrivateKeyDer<'static>,
     ) -> TlsTestServer {
+        // rustls deprecates the ring provider (no post-quantum key exchange). Staying on ring
+        // keeps the Windows cross-build free of aws-lc's C toolchain; moving is a separate decision.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -99,6 +99,9 @@ fn parse_fingerprint(hex: &str) -> Result<[u8; 32], String> {
 /// Build a [`rustls::ClientConfig`] that accepts only the certificate matching
 /// `fingerprint_hex` (64 lowercase hex chars, SHA-256 of the DER end-entity).
 pub fn pinned_client_config(fingerprint_hex: &str) -> Result<Arc<rustls::ClientConfig>, String> {
+    // rustls deprecates the ring provider (no post-quantum key exchange). Staying on ring
+    // keeps the Windows cross-build free of aws-lc's C toolchain; moving is a separate decision.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = PinnedVerifier {
         fingerprint: parse_fingerprint(fingerprint_hex)?,
