@@ -656,3 +656,141 @@ async fn camera_set_state_verifies_requested_bits() {
         .expect("camCameraState as i64") as i32;
     assert_eq!(observed_state & 0x0C, 0x0C);
 }
+
+fn stalled_window_adapter() -> (Arc<dyn adapter::IracingAdapter>, adapter::ReplayState) {
+    let initial = base_replay_state();
+    let paused_state = adapter::ReplayState {
+        replay_play_speed: 0,
+        is_replay_playing: false,
+        ..initial.clone()
+    };
+    // Neither seek moves the replay: it stays paused on frame 6000.
+    let adapter: Arc<dyn adapter::IracingAdapter> = Arc::new(
+        ScriptedAdapter::new(initial)
+            .with_script("set_replay_playback", vec![paused_state.clone()])
+            .with_script("replay_seek_session_time", vec![paused_state.clone()])
+            .with_script("replay_seek_session_time", vec![paused_state.clone()]),
+    );
+    (adapter, paused_state)
+}
+
+#[tokio::test]
+async fn replay_show_window_stops_at_a_seek_that_stalls_twice() {
+    let (adapter, paused_state) = stalled_window_adapter();
+    let app = build_app(adapter);
+
+    let started = std::time::Instant::now();
+    let payload = call_tool_payload(
+        app,
+        "replay_show_window",
+        json!({
+            "sessionNum": 0,
+            "startTimeMs": 30000,
+            "focusCarIdx": 7,
+            "speed": 1,
+            "timeoutMs": 5000,
+            "seekStallMs": 150
+        }),
+    )
+    .await;
+
+    // Two stall periods, well short of the 5 s step timeout.
+    assert!(started.elapsed() < std::time::Duration::from_millis(3000));
+    assert_eq!(payload["ok"], Value::Bool(false));
+    assert_eq!(
+        payload["error"]["code"],
+        Value::String("stalled".to_string())
+    );
+    assert_eq!(payload["data"]["verified"], Value::Bool(false));
+    let steps = payload["data"]["steps"].as_array().expect("steps");
+    // The camera and playback steps are not run for a window never reached.
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["verified"], Value::Bool(false));
+    assert_eq!(steps[0]["resent"], Value::Bool(true));
+    assert_eq!(steps[0]["stalled"], Value::Bool(true));
+    assert_eq!(
+        payload["data"]["finalState"]["camCarIdx"],
+        Value::from(paused_state.cam_car_idx)
+    );
+}
+
+#[tokio::test]
+async fn replay_show_window_recovers_when_the_second_seek_lands() {
+    let initial = base_replay_state();
+    let paused_state = adapter::ReplayState {
+        replay_play_speed: 0,
+        is_replay_playing: false,
+        ..initial.clone()
+    };
+    let seek_state = adapter::ReplayState {
+        replay_frame_num: 1_800,
+        replay_session_time: 30.0,
+        ..paused_state.clone()
+    };
+    let focus_state = adapter::ReplayState {
+        cam_car_idx: 7,
+        ..seek_state.clone()
+    };
+    let playback_state = adapter::ReplayState {
+        is_replay_playing: true,
+        replay_play_speed: 1,
+        ..focus_state.clone()
+    };
+    let adapter: Arc<dyn adapter::IracingAdapter> = Arc::new(
+        ScriptedAdapter::new(initial)
+            .with_script("set_replay_playback", vec![paused_state.clone()])
+            .with_script("replay_seek_session_time", vec![paused_state])
+            .with_script("replay_seek_session_time", vec![seek_state])
+            .with_script("camera_focus", vec![focus_state])
+            .with_script("set_replay_playback", vec![playback_state]),
+    );
+    let app = build_app(adapter);
+
+    let payload = call_tool_payload(
+        app,
+        "replay_show_window",
+        json!({
+            "sessionNum": 0,
+            "startTimeMs": 30000,
+            "focusCarIdx": 7,
+            "speed": 1,
+            "timeoutMs": 5000,
+            "seekStallMs": 150
+        }),
+    )
+    .await;
+
+    assert_eq!(payload["ok"], Value::Bool(true));
+    assert_eq!(payload["data"]["verified"], Value::Bool(true));
+    assert_eq!(payload["data"]["steps"][0]["verified"], Value::Bool(true));
+    assert_eq!(payload["data"]["steps"][0]["resent"], Value::Bool(true));
+    assert_eq!(payload["data"]["steps"][0]["stalled"], Value::Bool(false));
+    assert_eq!(payload["data"]["finalState"]["camCarIdx"], Value::from(7));
+}
+
+#[tokio::test]
+async fn replay_show_window_without_seek_stall_waits_out_its_timeout() {
+    let (adapter, _) = stalled_window_adapter();
+    let app = build_app(adapter);
+
+    let payload = call_tool_payload(
+        app,
+        "replay_show_window",
+        json!({
+            "sessionNum": 0,
+            "startTimeMs": 30000,
+            "focusCarIdx": 7,
+            "speed": 1,
+            "timeoutMs": 150
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        payload["error"]["code"],
+        Value::String("timeout".to_string())
+    );
+    let steps = payload["data"]["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 3);
+    assert!(steps[0].get("resent").is_none());
+}

@@ -109,6 +109,10 @@ struct ReplayShowWindowArgs {
     speed: i32,
     #[serde(default = "default_show_window_timeout_ms")]
     timeout_ms: u64,
+    /// When set and above zero: a replay that stays on one frame, short of the
+    /// window, for this long has its seek sent once more; if it then stays put
+    /// for as long again, the tool stops with a `stalled` error.
+    seek_stall_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,7 +268,7 @@ fn tool_descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "replay_show_window",
-            "description": "Composite convenience tool: seek to time, focus camera, set playback speed, and optionally pause at endTimeMs.",
+            "description": "Composite convenience tool: seek to time, focus camera, set playback speed, and optionally pause at endTimeMs. With seekStallMs, a replay that stays on one frame short of the window for that long has its seek sent once more, and the tool stops with a stalled error if it stays put for as long again.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -274,7 +278,8 @@ fn tool_descriptors() -> Vec<Value> {
                     "focusCarIdx": { "type": "integer", "minimum": 0 },
                     "cameraGroupNum": { "type": "integer", "minimum": 0 },
                     "speed": { "type": "integer" },
-                    "timeoutMs": { "type": "integer", "minimum": 0 }
+                    "timeoutMs": { "type": "integer", "minimum": 0 },
+                    "seekStallMs": { "type": "integer", "minimum": 0 }
                 },
                 "required": ["sessionNum", "startTimeMs", "focusCarIdx"],
                 "additionalProperties": false
@@ -892,8 +897,19 @@ impl IracingMcpHandler {
             return tool_err(id, error_code(&error), &error.to_string());
         }
 
+        // A seek normally lands in one jump. With `seekStallMs`, a replay that
+        // has stayed on one frame for that long is sent the seek once more, and
+        // one that stays put for as long again ends the tool here: the camera
+        // and playback steps are not run for a window the replay never reached.
+        let stall_after = args
+            .seek_stall_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis);
         let mut seek_verified = false;
+        let mut seek_resent = false;
+        let mut seek_stalled = false;
         let mut seek_observed = before.clone();
+        let mut still: Option<(i32, i32, Instant)> = None;
         let deadline = Instant::now() + step_timeout;
         while Instant::now() < deadline {
             match self.replay_state_data().await {
@@ -906,17 +922,89 @@ impl IracingMcpHandler {
                         seek_observed = current;
                         break;
                     }
+                    if let Some(stall_after) = stall_after {
+                        let spot = (current.replay_session_num, current.replay_frame_num);
+                        match still {
+                            Some((session, frame, since)) if (session, frame) == spot => {
+                                if since.elapsed() >= stall_after {
+                                    if seek_resent {
+                                        seek_stalled = true;
+                                    } else {
+                                        if let Err(error) = self
+                                            .adapter
+                                            .replay_seek_session_time(
+                                                args.session_num,
+                                                args.start_time_ms,
+                                            )
+                                            .await
+                                        {
+                                            return tool_err(
+                                                id,
+                                                error_code(&error),
+                                                &error.to_string(),
+                                            );
+                                        }
+                                        warn!(
+                                            tool = "replay_show_window",
+                                            frame = spot.1,
+                                            "replay did not move after the seek; sent it again"
+                                        );
+                                        seek_resent = true;
+                                        still = Some((spot.0, spot.1, Instant::now()));
+                                    }
+                                }
+                            }
+                            _ => still = Some((spot.0, spot.1, Instant::now())),
+                        }
+                    }
                     seek_observed = current;
+                    if seek_stalled {
+                        break;
+                    }
                 }
                 Err(error) => return tool_err(id, error_code(&error), &error.to_string()),
             }
             sleep(Duration::from_millis(50)).await;
         }
-        steps.push(json!({
-            "tool": "replay_seek_session_time",
-            "verified": seek_verified,
-            "observed": seek_observed
-        }));
+        if stall_after.is_some() {
+            steps.push(json!({
+                "tool": "replay_seek_session_time",
+                "verified": seek_verified,
+                "resent": seek_resent,
+                "stalled": seek_stalled,
+                "observed": seek_observed
+            }));
+        } else {
+            steps.push(json!({
+                "tool": "replay_seek_session_time",
+                "verified": seek_verified,
+                "observed": seek_observed
+            }));
+        }
+
+        if seek_stalled {
+            let reason = "Replay stayed on one frame after the seek was sent twice.";
+            warn!(
+                tool = "replay_show_window",
+                message = reason,
+                "replay seek stalled"
+            );
+            return tool_verification_err(
+                "replay_show_window",
+                id,
+                "stalled",
+                reason,
+                json!({
+                    "commandAccepted": true,
+                    "verified": false,
+                    "reason": reason,
+                    "before": before,
+                    "steps": steps,
+                    "finalState": self.replay_state_data().await.unwrap_or(before.clone()),
+                    "elapsedMs": started_at.elapsed().as_millis()
+                }),
+            );
+        }
 
         // Step 2: focus camera on target car
         if let Err(error) = self
