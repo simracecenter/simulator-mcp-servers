@@ -222,6 +222,7 @@
     <h2>WHEEL BUTTONS</h2>
     <div class="pairing-value" id="wheel-status" data-testid="wheel-status" role="status">Starting wheel input…</div>
     <div class="pairing-value" id="wheel-error" data-testid="wheel-error" role="status" hidden></div>
+    <div class="pairing-value" id="wheel-skipped" data-testid="wheel-skipped" role="status" hidden></div>
     <div class="wheel-row" data-testid="wheel-row-focus_me">
       <span>Focus on me</span>
       <span class="wheel-binding" id="wheel-binding-focus_me" data-testid="wheel-binding-focus_me">Not bound</span>
@@ -282,6 +283,7 @@ const pairingStatusEl = document.getElementById('pairing-status');
 const unpairEl = document.getElementById('unpair');
 const wheelStatusEl = document.getElementById('wheel-status');
 const wheelErrorEl = document.getElementById('wheel-error');
+const wheelSkippedEl = document.getElementById('wheel-skipped');
 const wheelLastPressEl = document.getElementById('wheel-last-press');
 let wheelLearning = null;
 const wheelActions = ['focus_me', 'replay_last_incident', 'broadcast_toggle', 'approve_yes', 'approve_no'];
@@ -375,6 +377,11 @@ async function loadControls() {
     }
     wheelErrorEl.hidden = !data.lastError;
     wheelErrorEl.textContent = data.lastError || '';
+    const skipped = data.skippedActions || [];
+    wheelSkippedEl.hidden = !skipped.length;
+    wheelSkippedEl.textContent = skipped.length
+      ? `Skipped actions this version does not know: ${skipped.join(', ')}. Other buttons are not affected. Update the Director Console to use them.`
+      : '';
     for (const action of wheelActions) {
       const binding = data.bindings.find((item) => item.action === action);
       const bindingEl = document.getElementById(`wheel-binding-${action}`);

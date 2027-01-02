@@ -136,8 +136,11 @@ button, select Publisher, click BIND next to an action, then press the wheel but
 `replay_last_incident` asks the Director to replay the last incident. It has a 5,000 ms cooldown
 (`replay_cooldown_ms`) and publishes the car-scoped `REPLAY_REQUESTED` event with `target` set to
 `last_incident`; the Director chooses the incident. Update the Director first: a version that does
-not know `REPLAY_REQUESTED` rejects the whole event batch that contains it. An older launcher cannot
-read a `controls.toml` that holds this binding, so keep a copy of the file before going back to one.
+not know `REPLAY_REQUESTED` rejects the whole event batch that contains it. 
+A binding in `controls.toml` whose action the launcher does not know, such as one written by a newer
+version, is skipped with a warning in the log and the settings page. The other buttons keep working,
+and the skipped binding stays in the file when bindings are saved. Launchers up to 0.8.20 reject the
+whole file instead and start with no buttons bound, so keep a copy of it before going back to one.
 
 ## Documentation
 

@@ -123,6 +123,10 @@ Director's own limit, so that the Director can tell the driver why a press was r
 The Director rejects a batch that holds an event type it does not know, so a Director that accepts
 `REPLAY_REQUESTED` must be installed before a publisher that can send it.
 
+A binding whose action the launcher does not know is skipped with a warning, and the rest of
+`controls.toml` still loads. Saving writes the skipped binding back unchanged, so moving between
+launcher versions loses no bindings. Any other fault in the file still fails the whole load.
+
 ## Run-story fields (2026-11-17 amendment)
 
 A review of a real multi-class run found three gaps at the source (issue #103).

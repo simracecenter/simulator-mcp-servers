@@ -153,6 +153,11 @@ pub struct ControlsConfig {
     /// Minimum interval between two accepted approval answers.
     pub approve_cooldown_ms: u64,
     pub bindings: Vec<ButtonBinding>,
+    /// Bindings in the file whose action this version does not know, usually
+    /// written by a newer launcher. They never match a press, and are written
+    /// back unchanged so that saving here does not erase them.
+    #[serde(skip)]
+    pub unknown_bindings: Vec<toml::Value>,
 }
 
 impl Default for ControlsConfig {
@@ -165,6 +170,7 @@ impl Default for ControlsConfig {
             toggle_cooldown_ms: 3_000,
             approve_cooldown_ms: 2_000,
             bindings: Vec::new(),
+            unknown_bindings: Vec::new(),
         }
     }
 }
@@ -172,6 +178,15 @@ impl Default for ControlsConfig {
 impl ControlsConfig {
     pub fn binding_for(&self, action: ControlAction) -> Option<&ButtonBinding> {
         self.bindings.iter().find(|b| b.action == action)
+    }
+
+    /// Names of the actions in the file that this version does not know.
+    pub fn unknown_actions(&self) -> Vec<String> {
+        self.unknown_bindings
+            .iter()
+            .filter_map(|binding| binding.get("action")?.as_str())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Resolve the action bound to a press, if any.
@@ -222,19 +237,48 @@ pub fn controls_path(config_path: Option<&Path>) -> PathBuf {
 /// Load bindings, falling back to defaults when the file is absent.
 ///
 /// A malformed file is reported rather than silently discarded so the driver
-/// can see why their button stopped working.
+/// can see why their button stopped working. A binding for an action this
+/// version does not know is set aside in
+/// [`unknown_bindings`](ControlsConfig::unknown_bindings) instead of failing
+/// the file, so the driver's other buttons keep working.
 pub fn load_controls(path: &Path) -> Result<ControlsConfig, String> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ControlsConfig::default()),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    parse_controls(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn parse_controls(text: &str) -> Result<ControlsConfig, toml::de::Error> {
+    let mut table: toml::Table = toml::from_str(text)?;
+    let mut unknown = Vec::new();
+    if let Some(toml::Value::Array(bindings)) = table.get_mut("bindings") {
+        let (skipped, known) = std::mem::take(bindings)
+            .into_iter()
+            .partition(has_unknown_action);
+        unknown = skipped;
+        *bindings = known;
+    }
+    let mut config: ControlsConfig = table.try_into()?;
+    config.unknown_bindings = unknown;
+    Ok(config)
+}
+
+fn has_unknown_action(binding: &toml::Value) -> bool {
+    binding
+        .get("action")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|name| ControlAction::ALL.iter().all(|a| a.as_str() != name))
 }
 
 /// Write bindings back out. Called whenever the UI learns or clears a button.
 pub fn save_controls(path: &Path, cfg: &ControlsConfig) -> Result<(), String> {
-    let text = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let mut table = toml::Table::try_from(cfg).map_err(|e| e.to_string())?;
+    if let Some(toml::Value::Array(bindings)) = table.get_mut("bindings") {
+        bindings.extend(cfg.unknown_bindings.iter().cloned());
+    }
+    let text = toml::to_string_pretty(&table).map_err(|e| e.to_string())?;
     let body = format!(
         "# Driver rig controls — written by the publisher UI.\n\
          # `device` matches the Raw Input device path by substring, so a\n\
@@ -586,6 +630,71 @@ mod tests {
         assert_eq!(loaded.bindings, original.bindings);
         assert_eq!(loaded.debounce_ms, original.debounce_ms);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    const NEWER_FILE: &str = r#"
+enabled = true
+debounce_ms = 300
+
+[[bindings]]
+action = "action_from_the_future"
+device = "VID_2433&PID_F300"
+button = 4
+hold_ms = 500
+
+[[bindings]]
+action = "focus_me"
+device = "VID_0EB7&PID_0E04"
+button = 7
+"#;
+
+    #[test]
+    fn unknown_action_is_skipped_and_the_other_bindings_work() {
+        let c = parse_controls(NEWER_FILE).expect("an unknown action does not fail the file");
+        assert_eq!(c.debounce_ms, 300);
+        assert_eq!(c.action_for(WHEEL, 7), Some(ControlAction::FocusMe));
+        assert_eq!(c.action_for(ASETEK, 4), None);
+        assert_eq!(c.unknown_actions(), ["action_from_the_future"]);
+    }
+
+    #[test]
+    fn saving_keeps_the_bindings_it_skipped() {
+        let dir = std::env::temp_dir().join(format!("newer-controls-{}", Uuid::new_v4()));
+        let path = dir.join(CONTROLS_FILE_NAME);
+        fs::create_dir_all(&dir).expect("create temporary config directory");
+        fs::write(&path, NEWER_FILE).expect("write newer config");
+        let original = load_controls(&path).expect("load");
+
+        // Bind one action and clear the other; both write the file.
+        let mut state = ControlsState::new(original.clone(), path.clone());
+        state.apply_capture(CapturedBinding {
+            action: ControlAction::ApproveYes,
+            device: "VID_0EB7&PID_0E04".to_owned(),
+            button: 2,
+        });
+        state.clear_binding(ControlAction::FocusMe);
+        assert_eq!(state.last_error, None);
+
+        let reloaded = load_controls(&path).expect("reload");
+        assert_eq!(reloaded.unknown_bindings, original.unknown_bindings);
+        assert_eq!(
+            reloaded.unknown_bindings[0]
+                .get("hold_ms")
+                .and_then(toml::Value::as_integer),
+            Some(500)
+        );
+        assert_eq!(
+            reloaded.action_for(WHEEL, 2),
+            Some(ControlAction::ApproveYes)
+        );
+        assert_eq!(reloaded.action_for(WHEEL, 7), None);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_known_action_with_a_bad_button_is_still_reported() {
+        let text = NEWER_FILE.replace("button = 7", "button = \"seven\"");
+        assert!(parse_controls(&text).is_err());
     }
 
     #[test]

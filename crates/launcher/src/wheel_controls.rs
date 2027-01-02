@@ -30,6 +30,8 @@ pub struct ControlsStatus {
     pub last_captured: Option<CapturedStatus>,
     pub last_request: Option<RequestStatus>,
     pub last_error: Option<String>,
+    /// Actions in `controls.toml` that this version does not know and skips.
+    pub skipped_actions: Vec<String>,
     pub path: String,
 }
 
@@ -74,6 +76,14 @@ impl WheelControls {
             Ok(config) => (config, None),
             Err(error) => (ControlsConfig::default(), Some(error)),
         };
+        let skipped = config.unknown_actions();
+        if !skipped.is_empty() {
+            tracing::warn!(
+                actions = skipped.join(", "),
+                path = %path.display(),
+                "skipped wheel buttons bound to actions this version does not know"
+            );
+        }
         let mut state = ControlsState::new(config, path.clone());
         state.last_error = last_error;
         Self {
@@ -217,6 +227,7 @@ impl WheelControls {
             last_captured,
             last_request,
             last_error: state.last_error.clone(),
+            skipped_actions: state.config.unknown_actions(),
             path: self.path.to_string_lossy().into_owned(),
         }
     }
