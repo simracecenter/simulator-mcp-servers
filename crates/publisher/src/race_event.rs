@@ -726,6 +726,28 @@ pub enum RaceEvent {
         /// Airtime the requesting driver asked for, in milliseconds.
         dwell_ms: u32,
     },
+    /// Driver pressed their bound "replay last incident" wheel button.
+    /// Car-scoped because the Director looks for an incident involving the
+    /// requesting driver's car first.
+    ReplayRequested {
+        lap: u32,
+        session_time: f32,
+        player_car_idx: u8,
+        /// What to replay. Always `last_incident` today.
+        target: String,
+        /// Idempotency key — stable across transport retries.
+        request_id: String,
+        /// Monotonic per-publisher counter, orders presses inside one tick.
+        press_seq: u64,
+        /// Stable driver identity: `user:<iRacing userId>` or `name:<normalized>`.
+        driver_id: String,
+        rig_id: String,
+        /// `wheel_button` or `simulated`.
+        source: String,
+        button: u16,
+        /// Wall-clock milliseconds since the Unix epoch.
+        requested_at_ms: i64,
+    },
     /// Driver answered the broadcast agent's pending yes/no question.
     DriverApprovalAnswered {
         lap: u32,
@@ -1016,6 +1038,7 @@ pub enum RaceEventKind {
     PublisherGoodbye,
     PublisherHeartbeat,
     FocusMeRequested,
+    ReplayRequested,
     DriverApprovalAnswered,
     DriverMaterial,
     SessionReset,
@@ -1079,6 +1102,7 @@ impl RaceEventKind {
             | Self::CarFinished
             | Self::IncidentOutcome
             | Self::FocusMeRequested
+            | Self::ReplayRequested
             | Self::DriverApprovalAnswered => EventScope::CarScoped,
         }
     }
@@ -1122,6 +1146,7 @@ impl RaceEvent {
             Self::PublisherGoodbye { .. } => RaceEventKind::PublisherGoodbye,
             Self::PublisherHeartbeat { .. } => RaceEventKind::PublisherHeartbeat,
             Self::FocusMeRequested { .. } => RaceEventKind::FocusMeRequested,
+            Self::ReplayRequested { .. } => RaceEventKind::ReplayRequested,
             Self::DriverApprovalAnswered { .. } => RaceEventKind::DriverApprovalAnswered,
             Self::DriverMaterial { .. } => RaceEventKind::DriverMaterial,
             Self::SessionReset { .. } => RaceEventKind::SessionReset,

@@ -121,17 +121,26 @@ live simulator still happens on a Windows Rig.
 
 ### Publisher wheel controls
 
-The publisher accepts learned wheel-button bindings for four operator actions. Their stable
-configuration names are `focus_me`, `broadcast_toggle`, `approve_yes`, and `approve_no`; the
-publisher control binding surface exposes all four through `ControlAction::ALL`. Approval actions
-are also accepted as `approve-yes` / `yes` and `approve-no` / `no`, and use a shared default
-cooldown of 2,000 ms. A press publishes either `FOCUS_ME_REQUESTED`,
+The publisher accepts learned wheel-button bindings for five operator actions. Their stable
+configuration names are `focus_me`, `replay_last_incident`, `broadcast_toggle`, `approve_yes`, and
+`approve_no`; the publisher control binding surface exposes all five through `ControlAction::ALL`.
+Approval actions are also accepted as `approve-yes` / `yes` and `approve-no` / `no`, and use a shared default
+cooldown of 2,000 ms. A press publishes either `FOCUS_ME_REQUESTED`, `REPLAY_REQUESTED`,
 `BROADCAST_CONTROL_REQUESTED`, or the car-scoped `DRIVER_APPROVAL_ANSWERED` event. The latter
 carries `answer` as `yes` or `no` together with the requesting driver's car and request identity.
 The launcher starts Raw Input for the full Publisher role. Bindings are learned in the settings
 page's WHEEL BUTTONS section and stored in `%APPDATA%\SimRaceCenter\controls.toml`. Presses reach
 the publisher engine through `ControlRelay` and are dropped while the engine is stopped. To bind a
 button, select Publisher, click BIND next to an action, then press the wheel button.
+
+`replay_last_incident` asks the Director to replay the last incident. It has a 5,000 ms cooldown
+(`replay_cooldown_ms`) and publishes the car-scoped `REPLAY_REQUESTED` event with `target` set to
+`last_incident`; the Director chooses the incident. Update the Director first: a version that does
+not know `REPLAY_REQUESTED` rejects the whole event batch that contains it. 
+A binding in `controls.toml` whose action the launcher does not know, such as one written by a newer
+version, is skipped with a warning in the log and the settings page. The other buttons keep working,
+and the skipped binding stays in the file when bindings are saved. Launchers up to 0.8.20 reject the
+whole file instead and start with no buttons bound, so keep a copy of it before going back to one.
 
 ## Documentation
 

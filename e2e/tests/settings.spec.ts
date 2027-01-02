@@ -264,7 +264,7 @@ test.describe('settings UI', () => {
       await expect(page.getByTestId('wheel-binding-approve_yes')).toHaveText(
         'VID_1234&PID_5678 · button 7'
       );
-      for (const action of ['focus_me', 'broadcast_toggle', 'approve_no']) {
+      for (const action of ['focus_me', 'replay_last_incident', 'broadcast_toggle', 'approve_no']) {
         await expect(page.getByTestId(`wheel-row-${action}`)).toBeVisible();
         await expect(page.getByTestId(`wheel-binding-${action}`)).toHaveText('Not bound');
       }
@@ -272,10 +272,54 @@ test.describe('settings UI', () => {
         'Wheel input not available on this platform'
       );
       await expect(page.getByTestId('wheel-bind-approve_yes')).toBeDisabled();
+      await expect(page.getByTestId('wheel-skipped')).toBeHidden();
 
       await page.getByTestId('wheel-clear-approve_yes').click();
       await expect(page.getByTestId('wheel-binding-approve_yes')).toHaveText('Not bound');
       expect(fs.readFileSync(controlsPath, 'utf8')).not.toContain('approve_yes');
+    } finally {
+      await killProcess(child);
+      fs.rmSync(appDataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a binding from a newer launcher is skipped with a warning and kept', async ({ page }) => {
+    const appDataDir = tmpAppDataDir();
+    const settingsPort = await getFreePort();
+    const controlsPath = path.join(appDataDir, 'SimRaceCenter', 'controls.toml');
+    fs.mkdirSync(path.dirname(controlsPath), { recursive: true });
+    fs.writeFileSync(
+      controlsPath,
+      [
+        '[[bindings]]',
+        'action = "action_from_the_future"',
+        'device = "VID_1234&PID_5678"',
+        'button = 4',
+        '',
+        '[[bindings]]',
+        'action = "focus_me"',
+        'device = "VID_1234&PID_5678"',
+        'button = 7',
+        '',
+      ].join('\n')
+    );
+    const child = spawnLauncher(appDataDir, settingsPort, ['--sim', 'publisher']);
+
+    try {
+      await waitForServer(settingsPort);
+      await page.goto(`http://127.0.0.1:${settingsPort}/`);
+      await expect(page.getByTestId('wheel-skipped')).toContainText('action_from_the_future');
+      await expect(page.getByTestId('wheel-error')).toBeHidden();
+      await expect(page.getByTestId('wheel-binding-focus_me')).toHaveText(
+        'VID_1234&PID_5678 · button 7'
+      );
+
+      await page.getByTestId('wheel-clear-focus_me').click();
+      await expect(page.getByTestId('wheel-binding-focus_me')).toHaveText('Not bound');
+      await expect(page.getByTestId('wheel-skipped')).toBeVisible();
+      const saved = fs.readFileSync(controlsPath, 'utf8');
+      expect(saved).toContain('action_from_the_future');
+      expect(saved).not.toContain('focus_me');
     } finally {
       await killProcess(child);
       fs.rmSync(appDataDir, { recursive: true, force: true });
