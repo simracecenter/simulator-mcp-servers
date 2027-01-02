@@ -6,6 +6,7 @@
 //! owns the wheel buttons drivers use to talk to the broadcast agent:
 //!
 //! * `focus_me` — ask the auto-broadcast agent to cut to this driver's onboard.
+//! * `replay_last_incident` — ask the Director to replay the last incident.
 //! * `broadcast_toggle` — pause/resume the auto-broadcast agent.
 //! * `approve_yes` / `approve_no` — answer the agent's pending driver question.
 //!
@@ -25,6 +26,9 @@ use uuid::Uuid;
 /// Dwell the sandbox holds a `focus_me` shot pack on air, in milliseconds.
 pub const FOCUS_DWELL_MS: u32 = 10_000;
 
+/// What a `replay_last_incident` press asks the Director to replay.
+pub const REPLAY_TARGET_LAST_INCIDENT: &str = "last_incident";
+
 /// File name that holds the learned bindings, alongside `publisher.toml`.
 pub const CONTROLS_FILE_NAME: &str = "controls.toml";
 
@@ -41,6 +45,8 @@ pub const SOURCE_SIMULATED: &str = "simulated";
 pub enum ControlAction {
     /// Insert this driver's onboard into the broadcast cycle.
     FocusMe,
+    /// Replay the last incident on the broadcast.
+    ReplayLastIncident,
     /// Pause/resume the auto-broadcast agent.
     BroadcastToggle,
     /// Approve the pending audience request.
@@ -50,8 +56,9 @@ pub enum ControlAction {
 }
 
 impl ControlAction {
-    pub const ALL: [ControlAction; 4] = [
+    pub const ALL: [ControlAction; 5] = [
         ControlAction::FocusMe,
+        ControlAction::ReplayLastIncident,
         ControlAction::BroadcastToggle,
         ControlAction::ApproveYes,
         ControlAction::ApproveNo,
@@ -61,6 +68,7 @@ impl ControlAction {
     pub fn as_str(self) -> &'static str {
         match self {
             ControlAction::FocusMe => "focus_me",
+            ControlAction::ReplayLastIncident => "replay_last_incident",
             ControlAction::BroadcastToggle => "broadcast_toggle",
             ControlAction::ApproveYes => "approve_yes",
             ControlAction::ApproveNo => "approve_no",
@@ -71,6 +79,7 @@ impl ControlAction {
     pub fn label(self) -> &'static str {
         match self {
             ControlAction::FocusMe => "Focus on me",
+            ControlAction::ReplayLastIncident => "Replay last incident",
             ControlAction::BroadcastToggle => "Pause / resume auto broadcast",
             ControlAction::ApproveYes => "Approve (yes)",
             ControlAction::ApproveNo => "Decline (no)",
@@ -80,6 +89,9 @@ impl ControlAction {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "focus_me" | "focus-me" | "focusme" => Some(ControlAction::FocusMe),
+            "replay_last_incident" | "replay-last-incident" | "replay" => {
+                Some(ControlAction::ReplayLastIncident)
+            }
             "broadcast_toggle" | "broadcast-toggle" | "toggle" => {
                 Some(ControlAction::BroadcastToggle)
             }
@@ -132,6 +144,10 @@ pub struct ControlsConfig {
     pub debounce_ms: u64,
     /// Minimum interval between two accepted `focus_me` requests.
     pub focus_cooldown_ms: u64,
+    /// Minimum interval between two accepted `replay_last_incident` requests.
+    /// Short on purpose: the Director applies the real limit and tells the
+    /// driver when it refuses, so a second press has to reach it.
+    pub replay_cooldown_ms: u64,
     /// Minimum interval between two accepted pause/resume requests.
     pub toggle_cooldown_ms: u64,
     /// Minimum interval between two accepted approval answers.
@@ -145,6 +161,7 @@ impl Default for ControlsConfig {
             enabled: true,
             debounce_ms: 250,
             focus_cooldown_ms: 30_000,
+            replay_cooldown_ms: 5_000,
             toggle_cooldown_ms: 3_000,
             approve_cooldown_ms: 2_000,
             bindings: Vec::new(),
@@ -178,6 +195,7 @@ impl ControlsConfig {
     pub fn cooldown_ms(&self, action: ControlAction) -> u64 {
         match action {
             ControlAction::FocusMe => self.focus_cooldown_ms,
+            ControlAction::ReplayLastIncident => self.replay_cooldown_ms,
             ControlAction::BroadcastToggle => self.toggle_cooldown_ms,
             ControlAction::ApproveYes | ControlAction::ApproveNo => self.approve_cooldown_ms,
         }
@@ -514,6 +532,24 @@ mod tests {
     }
 
     #[test]
+    fn replay_requests_use_their_own_short_cooldown() {
+        let mut c = cfg();
+        c.set_binding(ButtonBinding {
+            action: ControlAction::ReplayLastIncident,
+            device: "VID_0EB7&PID_0E04".to_owned(),
+            button: 9,
+        });
+        let mut d = ControlDispatcher::new();
+        assert!(d.on_button_down(&c, &press(WHEEL, 7), 0, 0).is_some());
+        let replay = d
+            .on_button_down(&c, &press(WHEEL, 9), 100, 0)
+            .expect("the focus cooldown does not block a replay");
+        assert_eq!(replay.action, ControlAction::ReplayLastIncident);
+        assert!(d.on_button_down(&c, &press(WHEEL, 9), 4_000, 0).is_none());
+        assert!(d.on_button_down(&c, &press(WHEEL, 9), 5_100, 0).is_some());
+    }
+
+    #[test]
     fn disabled_controls_never_dispatch() {
         let mut c = cfg();
         c.enabled = false;
@@ -625,35 +661,42 @@ mod tests {
             Some(ControlAction::ApproveYes)
         );
         assert_eq!(ControlAction::parse("no"), Some(ControlAction::ApproveNo));
+        for spelling in ["replay_last_incident", "Replay-Last-Incident", "replay"] {
+            assert_eq!(
+                ControlAction::parse(spelling),
+                Some(ControlAction::ReplayLastIncident)
+            );
+        }
         assert_eq!(ControlAction::parse("nope"), None);
     }
 
     #[test]
     fn all_actions_round_trip_and_have_distinct_bindings() {
-        assert_eq!(ControlAction::ALL.len(), 4);
+        assert_eq!(ControlAction::ALL.len(), 5);
         for action in ControlAction::ALL {
             assert_eq!(ControlAction::parse(action.as_str()), Some(action));
         }
 
         let mut config = ControlsConfig::default();
-        for (action, button) in ControlAction::ALL.into_iter().zip(1..=4) {
+        for (action, button) in ControlAction::ALL.into_iter().zip(1..=5) {
             config.set_binding(ButtonBinding {
                 action,
                 device: "VID_TEST".to_owned(),
                 button,
             });
         }
-        for (action, button) in ControlAction::ALL.into_iter().zip(1..=4) {
+        for (action, button) in ControlAction::ALL.into_iter().zip(1..=5) {
             assert_eq!(config.action_for("wheel VID_TEST", button), Some(action));
         }
         assert_eq!(config.cooldown_ms(ControlAction::FocusMe), 30_000);
+        assert_eq!(config.cooldown_ms(ControlAction::ReplayLastIncident), 5_000);
         assert_eq!(config.cooldown_ms(ControlAction::BroadcastToggle), 3_000);
         assert_eq!(config.cooldown_ms(ControlAction::ApproveYes), 2_000);
         assert_eq!(config.cooldown_ms(ControlAction::ApproveNo), 2_000);
     }
 
     #[test]
-    fn legacy_config_uses_approval_cooldown_default() {
+    fn legacy_config_uses_defaults_for_newer_cooldowns() {
         let dir = std::env::temp_dir().join(format!("legacy-controls-{}", Uuid::new_v4()));
         let path = dir.join(CONTROLS_FILE_NAME);
         fs::create_dir_all(&dir).expect("create temporary config directory");
@@ -665,6 +708,7 @@ mod tests {
 
         let config = load_controls(&path).expect("legacy config loads");
         assert_eq!(config.approve_cooldown_ms, 2_000);
+        assert_eq!(config.replay_cooldown_ms, 5_000);
         fs::remove_dir_all(&dir).ok();
     }
 }

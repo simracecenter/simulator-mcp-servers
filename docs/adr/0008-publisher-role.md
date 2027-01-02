@@ -113,6 +113,16 @@ Publisher role. Bindings are learned in the settings page's WHEEL BUTTONS sectio
 and are dropped while the engine is stopped. Installer and autostart remain out of scope, and the
 default listener remains unchanged for simulator roles.
 
+## Replay request button (2027-01-02 amendment)
+
+A fifth wheel action, `replay_last_incident`, publishes `REPLAY_REQUESTED`: car-scoped, with the same
+requester fields as `FOCUS_ME_REQUESTED` except `dwell_ms`, plus `target` (`last_incident`). The
+publisher does not choose the incident; the Director does. Its cooldown is 5,000 ms, shorter than the
+Director's own limit, so that the Director can tell the driver why a press was refused.
+
+The Director rejects a batch that holds an event type it does not know, so a Director that accepts
+`REPLAY_REQUESTED` must be installed before a publisher that can send it.
+
 ## Run-story fields (2026-11-17 amendment)
 
 A review of a real multi-class run found three gaps at the source (issue #103).

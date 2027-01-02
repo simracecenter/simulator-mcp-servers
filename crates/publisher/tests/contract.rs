@@ -1754,6 +1754,48 @@ fn focus_me_requested_contract_carries_requester_identity_and_dwell() {
 }
 
 #[test]
+fn replay_requested_contract_carries_target_and_requester_identity() {
+    let event = RaceEvent::ReplayRequested {
+        lap: 4,
+        session_time: 1234.5,
+        player_car_idx: 1,
+        target: "last_incident".to_owned(),
+        request_id: "req-replay".to_owned(),
+        press_seq: 7,
+        driver_id: "user:123456".to_owned(),
+        rig_id: "rig-001".to_owned(),
+        source: "wheel_button".to_owned(),
+        button: 12,
+        requested_at_ms: 1_700_000_000_003,
+    };
+
+    let env = build_event(
+        &event,
+        &minimal_frame(),
+        None,
+        "session-abc",
+        "rig-001",
+        None,
+        None,
+    );
+    let json = normalized_event_json(&env);
+
+    assert_envelope_contract(&json, "REPLAY_REQUESTED");
+    assert_eq!(json["scope"], "CAR_SCOPED");
+    // The subject is the requesting driver's car.
+    assert_eq!(json["car"]["carIdx"], 1);
+    assert_eq!(json["payload"]["target"], "last_incident");
+    assert_eq!(json["payload"]["request_id"], "req-replay");
+    assert_eq!(json["payload"]["press_seq"], 7);
+    assert_eq!(json["payload"]["driver_id"], "user:123456");
+    assert_eq!(json["payload"]["rig_id"], "rig-001");
+    assert_eq!(json["payload"]["source"], "wheel_button");
+    assert_eq!(json["payload"]["button"], 12);
+    assert_eq!(json["payload"]["requested_at_ms"], 1_700_000_000_003i64);
+    assert!(json["payload"].get("dwell_ms").is_none());
+}
+
+#[test]
 fn driver_approval_answered_contract_carries_requester_identity_and_answer() {
     let event = RaceEvent::DriverApprovalAnswered {
         lap: 4,

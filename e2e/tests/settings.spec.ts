@@ -264,7 +264,7 @@ test.describe('settings UI', () => {
       await expect(page.getByTestId('wheel-binding-approve_yes')).toHaveText(
         'VID_1234&PID_5678 · button 7'
       );
-      for (const action of ['focus_me', 'broadcast_toggle', 'approve_no']) {
+      for (const action of ['focus_me', 'replay_last_incident', 'broadcast_toggle', 'approve_no']) {
         await expect(page.getByTestId(`wheel-row-${action}`)).toBeVisible();
         await expect(page.getByTestId(`wheel-binding-${action}`)).toHaveText('Not bound');
       }

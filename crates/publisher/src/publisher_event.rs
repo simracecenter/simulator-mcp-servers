@@ -315,6 +315,7 @@ fn primary_car_idx(event: &RaceEvent, player_car_idx: u8) -> u8 {
         | RaceEvent::PitEntry { car_idx, .. }
         | RaceEvent::PitExit { car_idx, .. } => *car_idx,
         RaceEvent::FocusMeRequested { player_car_idx, .. }
+        | RaceEvent::ReplayRequested { player_car_idx, .. }
         | RaceEvent::DriverApprovalAnswered { player_car_idx, .. }
         | RaceEvent::CarFinished { player_car_idx, .. } => *player_car_idx,
         _ => player_car_idx,
@@ -546,6 +547,7 @@ fn event_roles(event: &RaceEvent, frame: &TelemetryFrame) -> EventRoles {
         | RaceEvent::IracingDisconnected { .. }
         | RaceEvent::BroadcastControlRequested { .. } => EventRoles::solo(me, SubjectRole::Rig),
         RaceEvent::FocusMeRequested { player_car_idx, .. }
+        | RaceEvent::ReplayRequested { player_car_idx, .. }
         | RaceEvent::DriverApprovalAnswered { player_car_idx, .. }
         | RaceEvent::DriverMaterial { player_car_idx, .. }
         | RaceEvent::CarFinished { player_car_idx, .. } => {

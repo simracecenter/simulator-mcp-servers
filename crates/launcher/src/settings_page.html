@@ -230,6 +230,14 @@
         <button id="wheel-clear-focus_me" data-testid="wheel-clear-focus_me" type="button" disabled>CLEAR</button>
       </div>
     </div>
+    <div class="wheel-row" data-testid="wheel-row-replay_last_incident">
+      <span>Replay last incident</span>
+      <span class="wheel-binding" id="wheel-binding-replay_last_incident" data-testid="wheel-binding-replay_last_incident">Not bound</span>
+      <div class="wheel-actions">
+        <button id="wheel-bind-replay_last_incident" data-testid="wheel-bind-replay_last_incident" type="button" disabled>BIND</button>
+        <button id="wheel-clear-replay_last_incident" data-testid="wheel-clear-replay_last_incident" type="button" disabled>CLEAR</button>
+      </div>
+    </div>
     <div class="wheel-row" data-testid="wheel-row-broadcast_toggle">
       <span>Pause / resume auto broadcast</span>
       <span class="wheel-binding" id="wheel-binding-broadcast_toggle" data-testid="wheel-binding-broadcast_toggle">Not bound</span>
@@ -276,7 +284,7 @@ const wheelStatusEl = document.getElementById('wheel-status');
 const wheelErrorEl = document.getElementById('wheel-error');
 const wheelLastPressEl = document.getElementById('wheel-last-press');
 let wheelLearning = null;
-const wheelActions = ['focus_me', 'broadcast_toggle', 'approve_yes', 'approve_no'];
+const wheelActions = ['focus_me', 'replay_last_incident', 'broadcast_toggle', 'approve_yes', 'approve_no'];
 
 function setActive(sim, connected, toolNames) {
   const simName = sim === 'lmu' ? 'LMU' : (sim === 'publisher' ? 'Publisher' : 'iRacing');

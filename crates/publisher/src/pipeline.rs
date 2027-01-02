@@ -856,7 +856,7 @@ fn control_race_event(
     driver_id: &str,
     rig_id: &str,
 ) -> crate::race_event::RaceEvent {
-    use crate::controls::{ControlAction, FOCUS_DWELL_MS};
+    use crate::controls::{ControlAction, FOCUS_DWELL_MS, REPLAY_TARGET_LAST_INCIDENT};
     use crate::race_event::RaceEvent;
 
     match request.action {
@@ -872,6 +872,19 @@ fn control_race_event(
             button: request.button,
             requested_at_ms: request.requested_at_ms,
             dwell_ms: FOCUS_DWELL_MS,
+        },
+        ControlAction::ReplayLastIncident => RaceEvent::ReplayRequested {
+            lap: frame.lap,
+            session_time: frame.session_time,
+            player_car_idx: frame.player_car_idx,
+            target: REPLAY_TARGET_LAST_INCIDENT.to_owned(),
+            request_id: request.request_id.clone(),
+            press_seq: request.press_seq,
+            driver_id: driver_id.to_owned(),
+            rig_id: rig_id.to_owned(),
+            source: request.source.clone(),
+            button: request.button,
+            requested_at_ms: request.requested_at_ms,
         },
         ControlAction::BroadcastToggle => RaceEvent::BroadcastControlRequested {
             lap: frame.lap,
@@ -1122,6 +1135,38 @@ mod tests {
             brake: 0.0,
             speed: 0.0,
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn replay_action_publishes_a_last_incident_request() {
+        let request = crate::controls::ControlRequest {
+            action: crate::controls::ControlAction::ReplayLastIncident,
+            request_id: "req-replay".to_owned(),
+            press_seq: 7,
+            device: "VID_TEST".to_owned(),
+            button: 12,
+            source: "wheel_button".to_owned(),
+            requested_at_ms: 1_700_000_000_000,
+        };
+        let event = super::control_race_event(&request, &minimal_frame(), "user:123456", "rig-001");
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::json!({
+                "event_type": "REPLAY_REQUESTED",
+                "lap": 4,
+                "session_time": 1234.5,
+                "player_car_idx": 1,
+                "target": "last_incident",
+                "request_id": "req-replay",
+                "press_seq": 7,
+                "driver_id": "user:123456",
+                "rig_id": "rig-001",
+                "source": "wheel_button",
+                "button": 12,
+                "requested_at_ms": 1_700_000_000_000i64,
+            })
+        );
     }
 
     #[cfg(target_os = "windows")]
